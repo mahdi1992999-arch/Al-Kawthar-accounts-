@@ -1,4 +1,4 @@
-const CACHE_NAME = 'masarif-alkawthar-v1';
+const CACHE_NAME = 'masarif-alkawthar-v2';
 const CORE_ASSETS = [
   './index.html',
   './manifest.json',
@@ -27,7 +27,6 @@ self.addEventListener('activate', function (event) {
   self.clients.claim();
 });
 
-// Network-first for Firebase/API calls, cache-first for static assets
 self.addEventListener('fetch', function (event) {
   var url = event.request.url;
   var isFirebase = url.indexOf('firebaseio.com') !== -1 ||
@@ -43,6 +42,27 @@ self.addEventListener('fetch', function (event) {
     return;
   }
 
+  var isAppShell = event.request.mode === 'navigate' ||
+                    url.indexOf('index.html') !== -1 ||
+                    url.indexOf('manifest.json') !== -1 ||
+                    url.endsWith('/');
+
+  if (isAppShell) {
+    event.respondWith(
+      fetch(event.request).then(function (response) {
+        caches.open(CACHE_NAME).then(function (cache) {
+          cache.put(event.request, response.clone());
+        });
+        return response;
+      }).catch(function () {
+        return caches.match(event.request).then(function (cached) {
+          return cached || caches.match('./index.html');
+        });
+      })
+    );
+    return;
+  }
+
   event.respondWith(
     caches.match(event.request).then(function (cached) {
       return cached || fetch(event.request).then(function (response) {
@@ -50,8 +70,6 @@ self.addEventListener('fetch', function (event) {
           cache.put(event.request, response.clone());
           return response;
         });
-      }).catch(function () {
-        return caches.match('./index.html');
       });
     })
   );
