@@ -412,10 +412,26 @@ function render() {
   tbody.innerHTML = rows;
 }
 
-// ── PWA: Service Worker + Install ──
+// ── PWA: Service Worker + Auto-Update ──
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function() {
-    navigator.serviceWorker.register('service-worker.js').catch(function(){});
+    navigator.serviceWorker.register('service-worker.js').then(function(reg) {
+      // Check for a new version every time the app is opened
+      reg.update();
+      // Also re-check whenever the app becomes visible again
+      document.addEventListener('visibilitychange', function() {
+        if (document.visibilityState === 'visible') reg.update();
+      });
+    }).catch(function(){});
+  });
+
+  // When a new service worker takes over, reload automatically so the
+  // new version is applied without the user doing anything manually.
+  var refreshing = false;
+  navigator.serviceWorker.addEventListener('controllerchange', function() {
+    if (refreshing) return;
+    refreshing = true;
+    window.location.reload();
   });
 }
 var deferredPrompt;
