@@ -92,6 +92,14 @@ tbody td{padding:10px 14px;font-size:12px;color:rgba(245,240,232,.8);border-bott
 .install-banner.show{display:flex}
 .install-banner span{font-size:12px;color:#e8c97a;font-weight:700}
 .install-banner button{background:linear-gradient(135deg,#9a7a30,#c8a44a);border:none;color:#0d0d0d;padding:8px 16px;border-radius:3px;font-family:'Tajawal',sans-serif;font-weight:900;font-size:12px;cursor:pointer}
+.year-bar{margin:14px 14px 0;padding:10px 12px;background:rgba(200,164,74,.08);border:1px solid rgba(200,164,74,.3);border-radius:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.year-bar label{font-size:12px;font-weight:700;color:#e8c97a}
+.year-sel{padding:7px 10px;border:1.5px solid #c8a44a;border-radius:3px;background:#0d0d1a;color:#e8c97a;font-family:'Tajawal',sans-serif;font-size:14px;font-weight:700;outline:none}
+.year-tag{font-size:10px;padding:3px 8px;border-radius:2px;font-weight:700}
+.year-tag.cur{background:rgba(34,168,92,.2);color:#6bdc9a;border:1px solid rgba(34,168,92,.3)}
+.year-tag.arc{background:rgba(200,164,74,.2);color:#e8c97a;border:1px solid rgba(200,164,74,.4)}
+.new-year-btn{margin-right:auto;background:transparent;border:1px solid rgba(200,164,74,.3);color:rgba(232,201,122,.7);padding:6px 10px;border-radius:3px;cursor:pointer;font-family:'Tajawal',sans-serif;font-size:11px;font-weight:700}
+.archive-note{display:none;margin:10px 14px 0;padding:10px 12px;border-radius:6px;background:linear-gradient(135deg,#2e2b0d,#1a1a0d);border:1px dashed #c8a44a;color:#e8c97a;font-size:12px;font-weight:700;text-align:center}
 </style>
 </head>
 <body>
@@ -120,6 +128,14 @@ tbody td{padding:10px 14px;font-size:12px;color:rgba(245,240,232,.8);border-bott
       <button class="out-btn" onclick="doLogout()">خروج</button>
     </div>
   </header>
+
+  <div class="year-bar">
+    <label for="yearSel">📅 السنة:</label>
+    <select class="year-sel" id="yearSel" onchange="setViewYear(this.value)"></select>
+    <span class="year-tag cur" id="yearTag">السنة الحالية</span>
+    <button class="new-year-btn" id="newYearBtn" onclick="startNewYear()">بدء سنة جديدة</button>
+  </div>
+  <div class="archive-note" id="archiveNote"></div>
 
   <div class="summ">
     <div class="s-card s-rev"><div class="s-lbl">الإيرادات</div><div class="s-amt" id="sRev">0</div><div class="s-cur">دينار عراقي</div></div>
@@ -174,13 +190,13 @@ tbody td{padding:10px 14px;font-size:12px;color:rgba(245,240,232,.8);border-bott
         <button class="f-btn2" id="f-all" onclick="setFilter('all')" style="background:rgba(200,164,74,.15);color:#e8c97a;border-color:rgba(200,164,74,.3)">الكل</button>
         <button class="f-btn2" id="f-revenue" onclick="setFilter('revenue')" style="background:rgba(26,107,60,.2);color:#6bdc9a;border-color:rgba(34,168,92,.3)">الإيرادات</button>
         <button class="f-btn2" id="f-expense" onclick="setFilter('expense')" style="background:rgba(139,26,26,.2);color:#f08080;border-color:rgba(192,57,43,.3)">المصروفات</button>
-        <button class="f-btn2" onclick="clearAll()" style="background:transparent;color:rgba(200,164,74,.35);border-color:rgba(200,164,74,.15)">مسح الكل</button>
+        <button class="f-btn2" id="clearBtn" onclick="clearAll()" style="background:transparent;color:rgba(200,164,74,.35);border-color:rgba(200,164,74,.15)">مسح الكل</button>
       </div>
     </div>
     <div class="tbl-wrap">
       <table>
         <thead>
-          <tr><th>#</th><th>النوع</th><th>المبلغ (دينار)</th><th>التاريخ</th><th>التفاصيل</th><th style="text-align:center">حذف</th></tr>
+          <tr><th>#</th><th>النوع</th><th>المبلغ (دينار)</th><th>التاريخ</th><th>التفاصيل</th><th style="text-align:center" id="delHead">حذف</th></tr>
         </thead>
         <tbody id="tBody"></tbody>
       </table>
@@ -208,11 +224,63 @@ firebase.initializeApp({
 var DB   = firebase.database();
 var TREF = DB.ref('transactions');
 var CREDS = { pass: '123456' };
+var SREF = DB.ref('settings/activeYear');
 var allTx = [];
 var currentFilter = 'all';
 
+// ── YEARS / ARCHIVE ──
+// السجلات القديمة (بدون حقل year) تعتبر من سنة 2026 وتذهب للأرشيف
+var LEGACY_YEAR = 2026;
+var activeYear = 2027;      // السنة الحالية (تُقرأ من Firebase إن وُجدت)
+var viewYear = 2027;        // السنة المعروضة على الشاشة
+var userPickedYear = false;
+
+function txYear(t) { return t.year ? Number(t.year) : LEGACY_YEAR; }
+function isArchiveView() { return viewYear !== activeYear; }
+
 function fmt(n) { return new Intl.NumberFormat('en-US').format(Math.abs(n)); }
-function todayStr() { return new Date().toISOString().split('T')[0]; }
+function todayStr() {
+  var d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) {
+    return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c];
+  });
+}
+
+function buildYearOptions() {
+  var years = {};
+  years[activeYear] = true;
+  allTx.forEach(function(t) { years[txYear(t)] = true; });
+  var list = Object.keys(years).map(Number).sort(function(a, b) { return b - a; });
+  var sel = document.getElementById('yearSel');
+  var html = '';
+  list.forEach(function(y) {
+    var lbl = y === activeYear ? y + ' — الحالية' : y + ' — أرشيف';
+    html += '<option value="' + y + '"' + (y === viewYear ? ' selected' : '') + '>' + lbl + '</option>';
+  });
+  sel.innerHTML = html;
+}
+
+function setViewYear(y) {
+  viewYear = Number(y);
+  userPickedYear = true;
+  render();
+}
+
+function startNewYear() {
+  var next = activeYear + 1;
+  var typed = prompt('سيتم نقل سنة ' + activeYear + ' إلى الأرشيف وبدء سنة ' + next + ' من الصفر.\nالسجلات لن تُحذف وستبقى في الأرشيف.\n\nللتأكيد اكتب الرقم ' + next + ':');
+  if (typed === null) return;
+  if (typed.trim() !== String(next)) { showToast('لم يتم التغيير — الرقم غير مطابق', 'toast-error'); return; }
+  SREF.set(next).then(function() {
+    userPickedYear = false;
+    showToast('✓ بدأت سنة ' + next, 'toast-success');
+  }).catch(function(err) {
+    showToast('فشل: ' + err.message, 'toast-error');
+  });
+}
 
 function showToast(msg, cls) {
   var t = document.getElementById('toast');
@@ -250,6 +318,7 @@ function doLogin() {
 function doLogout() {
   try { localStorage.removeItem('alkawthar_session'); } catch (err) {}
   TREF.off();
+  SREF.off();
   document.getElementById('loginWrap').style.display = 'flex';
   document.getElementById('app').style.display = 'none';
   document.getElementById('inPass').value = '';
@@ -269,6 +338,12 @@ document.addEventListener('keydown', function(e) {
 })();
 
 function startListen() {
+  SREF.on('value', function(snap) {
+    if (snap.exists() && !isNaN(Number(snap.val()))) activeYear = Number(snap.val());
+    if (!userPickedYear) viewYear = activeYear;
+    render();
+  }, function() { /* إن لم تتوفر صلاحية القراءة تبقى 2027 الافتراضية */ });
+
   TREF.on('value', function(snap) {
     setSyncBadge(true);
     allTx = [];
@@ -281,7 +356,8 @@ function startListen() {
           amount: d.amount,
           date: d.date,
           details: d.details,
-          createdAt: d.createdAt
+          createdAt: d.createdAt,
+          year: d.year
         });
       });
       allTx.sort(function(a, b) { return b.createdAt - a.createdAt; });
@@ -302,6 +378,7 @@ function saveExpense() {
     amount: amt,
     date: date,
     details: det || '—',
+    year: activeYear,
     createdAt: Date.now()
   }).then(function() {
     document.getElementById('expAmt').value = '';
@@ -326,6 +403,7 @@ function saveRevenue() {
     amount: amt,
     date: date,
     details: det || '—',
+    year: activeYear,
     createdAt: Date.now()
   }).then(function() {
     document.getElementById('revAmt').value = '';
@@ -345,8 +423,17 @@ function deleteEntry(id) {
 }
 
 function clearAll() {
-  if (!confirm('مسح جميع السجلات؟ لا يمكن التراجع!')) return;
-  TREF.remove()
+  if (isArchiveView()) return;
+  var typed = prompt('هذا الإجراء يمسح جميع سجلات سنة ' + activeYear + ' نهائيًا من كل الأجهزة ولا يمكن التراجع عنه.\n(سجلات الأرشيف لن تتأثر)\n\nللتأكيد، اكتب كلمة "مسح" بالضبط:');
+  if (typed === null) return;
+  if (typed.trim() !== 'مسح') {
+    showToast('لم يتم المسح — الكلمة غير مطابقة', 'toast-error');
+    return;
+  }
+  var updates = {};
+  allTx.forEach(function(t) { if (txYear(t) === activeYear) updates[t.id] = null; });
+  if (!Object.keys(updates).length) { showToast('لا توجد سجلات لمسحها', 'toast-info'); return; }
+  TREF.update(updates)
     .then(function() { showToast('تم مسح جميع السجلات', 'toast-info'); })
     .catch(function() { showToast('فشل المسح', 'toast-error'); });
 }
@@ -369,8 +456,22 @@ function setFilter(f) {
 }
 
 function render() {
+  buildYearOptions();
+  var archive = isArchiveView();
+  var tag = document.getElementById('yearTag');
+  tag.textContent = archive ? '📦 أرشيف' : 'السنة الحالية';
+  tag.className = 'year-tag ' + (archive ? 'arc' : 'cur');
+  var note = document.getElementById('archiveNote');
+  note.style.display = archive ? 'block' : 'none';
+  note.textContent = '📦 أنت تشاهد أرشيف سنة ' + viewYear + ' — للعرض فقط. للرجوع اختر ' + activeYear + ' من القائمة.';
+  document.querySelector('.forms').style.display = archive ? 'none' : 'grid';
+  document.getElementById('clearBtn').style.display = archive ? 'none' : '';
+  document.getElementById('newYearBtn').style.display = archive ? 'none' : '';
+  document.getElementById('delHead').style.display = archive ? 'none' : '';
+
+  var yearTx = allTx.filter(function(t) { return txYear(t) === viewYear; });
   var rev = 0, exp = 0;
-  allTx.forEach(function(t) {
+  yearTx.forEach(function(t) {
     if (t.kind === 'revenue') rev += t.amount;
     if (t.kind === 'expense') exp += t.amount;
   });
@@ -382,13 +483,13 @@ function render() {
   netEl.textContent = (net >= 0 ? '+' : '-') + fmt(net);
   netEl.style.color = net >= 0 ? '#6bdc9a' : '#f08080';
 
-  var list = currentFilter === 'all' ? allTx : allTx.filter(function(t) {
+  var list = currentFilter === 'all' ? yearTx : yearTx.filter(function(t) {
     return t.kind === currentFilter;
   });
 
   var tbody = document.getElementById('tBody');
   if (!list.length) {
-    tbody.innerHTML = '<tr><td colspan="6"><div class="empty"><div style="font-size:32px;margin-bottom:8px">📂</div><p style="font-size:13px">لا توجد سجلات لعرضها</p></div></td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6"><div class="empty"><div style="font-size:32px;margin-bottom:8px">📂</div><p style="font-size:13px">لا توجد سجلات لسنة ' + viewYear + '</p></div></td></tr>';
     return;
   }
 
@@ -404,9 +505,9 @@ function render() {
     rows += '<td style="color:rgba(200,164,74,.4);font-size:10px">' + (list.length - i) + '</td>';
     rows += '<td><span class="' + badgeCls + '">' + badgeTxt + '</span></td>';
     rows += '<td style="direction:ltr;text-align:left;font-weight:700;font-size:14px;color:' + amtColor + '">' + fmt(t.amount) + '</td>';
-    rows += '<td style="font-size:11px;color:rgba(245,240,232,.5)">' + t.date + '</td>';
-    rows += '<td style="max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:rgba(245,240,232,.5);font-size:11px">' + t.details + '</td>';
-    rows += '<td style="text-align:center"><button class="del-btn" onclick="deleteEntry(\'' + t.id + '\')">حذف</button></td>';
+    rows += '<td style="font-size:11px;color:rgba(245,240,232,.5)">' + esc(t.date) + '</td>';
+    rows += '<td style="max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:rgba(245,240,232,.5);font-size:11px">' + esc(t.details) + '</td>';
+    if (!archive) rows += '<td style="text-align:center"><button class="del-btn" onclick="deleteEntry(\'' + t.id + '\')">حذف</button></td>';
     rows += '</tr>';
   }
   tbody.innerHTML = rows;
